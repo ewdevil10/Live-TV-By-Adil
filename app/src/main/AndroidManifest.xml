@@ -13,7 +13,9 @@
         android:allowBackup="true"
         android:label="MyLy TV"
         android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
+        android:logo="@drawable/ic_myly_logo"
         android:usesCleartextTraffic="true"
         android:hardwareAccelerated="true"
         android:theme="@android:style/Theme.Holo">

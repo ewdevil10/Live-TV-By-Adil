@@ -52,7 +52,7 @@ public class MainActivity extends Activity {
     private ChannelStatus status;
     private ArrayAdapter<Channel> adapter;
     private LinearLayout tabsRow;
-    private String current = "All";
+    private String current = "";
     private ExecutorService probePool;
     private PlaylistUpdater playlistUpdater;
     private ScheduledExecutorService periodicChecker;
@@ -208,6 +208,12 @@ public class MainActivity extends Activity {
         tabsRow = new LinearLayout(this);
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
         tabsRow.setPadding(dip(14), dip(8), dip(14), dip(8));
+        tabsRow.setFocusable(false);
+        tabsRow.setFocusableInTouchMode(false);
+        tabsRow.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        hs.setFocusable(false);
+        hs.setFocusableInTouchMode(false);
+        hs.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         hs.addView(tabsRow);
         rootV.addView(hs, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -220,6 +226,8 @@ public class MainActivity extends Activity {
         list.setOnKeyListener(new View.OnKeyListener() {
             @Override public boolean onKey(View view, int keyCode, KeyEvent event) {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                if (keyCode == KeyEvent.KEYCODE_DPAD_UP
+                        && list.getSelectedItemPosition() <= 0) return true;
                 if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
                 moveCategory(keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
                 return true;
@@ -740,7 +748,9 @@ public class MainActivity extends Activity {
         loadChannels();
         buildCategories();
         buildTabs();
-        if (!categories.contains(previousCategory)) previousCategory = "All";
+        if (!categories.contains(previousCategory)) {
+            previousCategory = categories.isEmpty() ? "" : categories.get(0);
+        }
         current = previousCategory;
         selectCategory(previousCategory);
         refilter();
@@ -750,8 +760,8 @@ public class MainActivity extends Activity {
         LinkedHashSet<String> set = new LinkedHashSet<>();
         for (Channel c : all) set.add(c.category);
         categories.clear();
-        categories.add("All");
         categories.addAll(set);
+        current = categories.isEmpty() ? "" : categories.get(0);
     }
 
     // ---- UI ----
@@ -839,7 +849,7 @@ public class MainActivity extends Activity {
     private void refilter() {
         shown.clear();
         for (Channel c : all) {
-            if (!current.equals("All") && !c.category.equals(current)) continue;
+            if (!c.category.equals(current)) continue;
             if (status.get(c.url) == ChannelStatus.BAD) continue;   // hide known-dead
             shown.add(c);
         }

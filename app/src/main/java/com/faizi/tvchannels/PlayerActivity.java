@@ -334,12 +334,13 @@ public class PlayerActivity extends Activity {
     private void createPlayer() {
         trackSelector = new DefaultTrackSelector(this);
         Quality.apply(trackSelector, Quality.get(this));
-        // Cap the video size at 720p unless the user's quality choice is stricter:
-        // a 32" panel gains nothing above it and the API 19 decoder is fragile.
+        // Allow up to Full HD while retaining the user-selected lower cap when stricter.
         DefaultTrackSelector.Parameters params = trackSelector.buildUponParameters().build();
         trackSelector.setParameters(trackSelector.buildUponParameters()
-                .setMaxVideoSize(Math.min(params.maxVideoWidth, 1280),
-                        Math.min(params.maxVideoHeight, 720)));
+                .setMaxVideoSize(Math.min(params.maxVideoWidth, 1920),
+                        Math.min(params.maxVideoHeight, 1080))
+                .setExceedVideoConstraintsIfNecessary(false)
+                .setForceHighestSupportedBitrate(true));
 
         // Bigger buffer runway = fewer, shorter stalls on weak/variable links.
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()
