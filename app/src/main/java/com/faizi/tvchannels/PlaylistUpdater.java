@@ -66,11 +66,13 @@ public final class PlaylistUpdater {
     private static final String CACHE_FILENAME = "channels_cache.m3u";
     private static final String CACHE_TEMP_FILENAME = "channels_cache.m3u.tmp";
 
-    // Lịch cập nhật
-    private static final long UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000L;  // 24 giờ
+    // Lịch cập nhật — khớp với GitHub Actions (+15 phút sau mỗi slot)
+    // Giờ ICT: 06:15, 12:15, 17:45, 19:15, 20:45, 22:15, 23:45
+    private static final int[][] UPDATE_SLOTS_VN = {
+            {6, 15}, {12, 15}, {17, 45}, {19, 15}, {20, 45}, {22, 15}, {23, 45}
+    };
+    private static final long UPDATE_INTERVAL_MS = 24 * 60 * 60 * 1000L;  // 24 giờ (fallback)
     private static final long MIN_RETRY_INTERVAL_MS = 30 * 60 * 1000L;    // 30 phút
-    private static final int UPDATE_HOUR_VN = 2;  // 02:15 sáng
-    private static final int UPDATE_MINUTE_VN = 15;
 
     // Timeout
     private static final int CONNECT_TIMEOUT_MS = 10000;  // 10s
@@ -97,10 +99,118 @@ public final class PlaylistUpdater {
     }
 
     /**
+     * Trả về ms đến slot cập nhật tiếp theo (ICT).
+     * Nếu còn < 2 phút đến slot gần nhất tương lai, dùng slot sau đó.
+     */
+    public long nextUpdateDelayMs() {
+        Calendar now = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        int nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        long base = now.getTimeInMillis();
+
+        // Tìm slot sớm nhất > nowMinutes + 2 phút hôm nay
+        for (int[] slot : UPDATE_SLOTS_VN) {
+            int slotMinutes = slot[0] * 60 + slot[1];
+            int diffMin = slotMinutes - nowMinutes;
+            if (diffMin > 2) {
+                return diffMin * 60L * 1000L - (now.get(Calendar.SECOND) * 1000L + now.get(Calendar.MILLISECOND));
+            }
+        }
+        // Tất cả slot hôm nay đã qua → slot đầu ngày mai
+        int firstSlotMin = UPDATE_SLOTS_VN[0][0] * 60 + UPDATE_SLOTS_VN[0][1];
+        int minutesToMidnight = 24 * 60 - nowMinutes;
+        long delayMs = (minutesToMidnight + firstSlotMin) * 60L * 1000L
+                - (now.get(Calendar.SECOND) * 1000L + now.get(Calendar.MILLISECOND));
+        return delayMs;
+    }
+
+    /**
+     * Kiểm tra xem cache có cũ hơn slot gần nhất đã qua không.
+     */
+    public boolean isCacheStale() {
+        long lastUpdate = prefs.getLong(PREF_LAST_UPDATE_MS, 0);
+        if (lastUpdate == 0) return true;
+        Calendar now = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+        int nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+        // Tìm slot cuối cùng đã qua hôm nay
+        int lastSlotMinutes = -1;
+        for (int[] slot : UPDATE_SLOTS_VN) {
+            int slotMin = slot[0] * 60 + slot[1];
+            if (slotMin <= nowMinutes) lastSlotMinutes = slotMin;
+        }
+        if (lastSlotMinutes < 0) return false;  // Chưa đến slot đầu tiên hôm nay
+        Calendar slotTime = (Calendar) now.clone();
+        slotTime.set(Calendar.HOUR_OF_DAY, lastSlotMinutes / 60);
+        slotTime.set(Calendar.MINUTE, lastSlotMinutes % 60);
+        slotTime.set(Calendar.SECOND, 0);
+        slotTime.set(Calendar.MILLISECOND, 0);
+        return lastUpdate < slotTime.getTimeInMillis();
+    }
+
+    /**
+     * Cập nhật im lặng — không gọi listener (không Toast, không popup).
+     */
+    public void startSilentUpdate() {
+        final String mode = getCurrentMode();
+        executor.submit(new Runnable() {
+            @Override
+            public void run() {
+                doSilentUpdate(mode);
+            }
+        });
+    }
+
+    private void doSilentUpdate(String mode) {
+        long lastFail = prefs.getLong(PREF_LAST_FAIL_MS, 0);
+        long lastUpdate = prefs.getLong(PREF_LAST_UPDATE_MS, 0);
+        long now = System.currentTimeMillis();
+        if (lastFail > lastUpdate && (now - lastFail) < MIN_RETRY_INTERVAL_MS) {
+            Log.d(TAG, "Silent update skipped (cooldown)");
+            return;
+        }
+
+        String primaryUrl = "http-only".equals(mode) ? URL_HTTP_ONLY
+                : "all".equals(mode) ? URL_ALL : URL_ANDROID44;
+        String cdnUrl = "http-only".equals(mode) ? CDN_HTTP_ONLY
+                : "all".equals(mode) ? CDN_ALL : CDN_ANDROID44;
+
+        DownloadResponse response = downloadPlaylist(primaryUrl, false);
+        if (response.result == DownloadResult.NOT_MODIFIED) {
+            Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+            String dayStr = new SimpleDateFormat("yyyyMMdd", Locale.US).format(cal.getTime());
+            prefs.edit().putLong(PREF_LAST_UPDATE_MS, now).putString(PREF_LAST_UPDATE_DAY, dayStr).apply();
+            Log.d(TAG, "Silent: 304 Not Modified");
+            return;
+        }
+        if (response.result == DownloadResult.FAILED) {
+            String primaryError = response.error;
+            response = downloadPlaylist(cdnUrl, true);
+            if (response.result == DownloadResult.FAILED) {
+                response = new DownloadResponse(DownloadResult.FAILED, null,
+                        "GitHub: " + primaryError + "; CDN: " + response.error);
+            }
+        }
+        if (response.result == DownloadResult.UPDATED && validateAndSave(response.content, mode)) {
+            Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
+            String dayStr = new SimpleDateFormat("yyyyMMdd", Locale.US).format(cal.getTime());
+            int count = countChannels("http-only".equals(mode)
+                    ? filterHttpOnly(response.content) : response.content);
+            prefs.edit()
+                    .putLong(PREF_LAST_UPDATE_MS, System.currentTimeMillis())
+                    .putString(PREF_LAST_UPDATE_DAY, dayStr)
+                    .putInt(PREF_CHANNEL_COUNT, count)
+                    .apply();
+            Log.i(TAG, "Silent update OK: " + count + " channels");
+        } else if (response.result == DownloadResult.FAILED) {
+            prefs.edit().putLong(PREF_LAST_FAIL_MS, System.currentTimeMillis()).apply();
+            Log.w(TAG, "Silent update failed: " + response.error);
+        }
+    }
+
+    /**
      * Kiểm tra xem có cần cập nhật không (không chặn UI thread)
      * - Chưa từng tải thành công
      * - Đã quá 24 giờ
-     * - Đã qua 02:15 sáng và ngày mới (Asia/Ho_Chi_Minh)
+     * - Cache cũ hơn slot gần nhất đã qua
      */
     public boolean shouldUpdate() {
         long lastUpdate = prefs.getLong(PREF_LAST_UPDATE_MS, 0);
@@ -122,25 +232,7 @@ public final class PlaylistUpdater {
             return true;
         }
 
-        // Kiểm tra xem đã qua 02:15 sáng (Asia/Ho_Chi_Minh) và ngày mới chưa
-        try {
-            Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Ho_Chi_Minh"));
-            String todayStr = new SimpleDateFormat("yyyyMMdd", Locale.US).format(cal.getTime());
-            String lastUpdateDay = prefs.getString(PREF_LAST_UPDATE_DAY, "");
-
-            if (!todayStr.equals(lastUpdateDay)) {
-                int hour = cal.get(Calendar.HOUR_OF_DAY);
-                int minute = cal.get(Calendar.MINUTE);
-                // Sau 02:15 sáng
-                if (hour > UPDATE_HOUR_VN || (hour == UPDATE_HOUR_VN && minute >= UPDATE_MINUTE_VN)) {
-                    return true;
-                }
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "Error checking update schedule", e);
-        }
-
-        return false;
+        return isCacheStale();
     }
 
     /**

@@ -38,8 +38,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class MainActivity extends Activity {
@@ -57,13 +55,14 @@ public class MainActivity extends Activity {
     private String current = "";
     private ExecutorService probePool;
     private PlaylistUpdater playlistUpdater;
-    private ScheduledExecutorService periodicChecker;
     private Handler uiHandler;
+    private Runnable slotUpdateRunner;
     private TextView clockView;
     private TextView countdownView;
     private HorizontalScrollView categoryScroll;
     private ListView channelList;
     private boolean isTv;
+    private android.app.Dialog activeDialog;
 
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
@@ -131,20 +130,19 @@ public class MainActivity extends Activity {
         buildCategories();
 
         // Khởi động cập nhật nền nếu cần (không chặn UI)
-        if (playlistUpdater.shouldUpdate()) {
-            playlistUpdater.startUpdate(false);
+        if (playlistUpdater.isCacheStale() || !getCacheFile().exists()) {
+            playlistUpdater.startSilentUpdate();
         }
 
-        // Lịch kiểm tra định kỳ mỗi 6 giờ
-        periodicChecker = Executors.newSingleThreadScheduledExecutor();
-        periodicChecker.scheduleAtFixedRate(new Runnable() {
-            @Override
-            public void run() {
-                if (playlistUpdater.shouldUpdate()) {
-                    playlistUpdater.startUpdate(false);
-                }
+        // Lịch cập nhật định kỳ theo slot GitHub Actions
+        slotUpdateRunner = new Runnable() {
+            @Override public void run() {
+                playlistUpdater.startSilentUpdate();
+                long delay = playlistUpdater.nextUpdateDelayMs();
+                uiHandler.postDelayed(this, delay);
             }
-        }, 6, 6, TimeUnit.HOURS);
+        };
+        uiHandler.postDelayed(slotUpdateRunner, playlistUpdater.nextUpdateDelayMs());
 
         LinearLayout rootV = new LinearLayout(this);
         rootV.setOrientation(LinearLayout.VERTICAL);
@@ -491,12 +489,36 @@ public class MainActivity extends Activity {
 
     @Override
     public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
+            return consumeLauncherExitKey();
+        }
         // Menu: cập nhật kênh hoặc chuyển chế độ
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             showUpdateMenu();
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public void onBackPressed() {
+        consumeLauncherExitKey();
+    }
+
+    private boolean consumeLauncherExitKey() {
+        if (activeDialog != null && activeDialog.isShowing()) {
+            activeDialog.dismiss();
+        }
+        return true;
+    }
+
+    private void trackDialog(final android.app.Dialog dialog) {
+        activeDialog = dialog;
+        dialog.setOnDismissListener(new android.content.DialogInterface.OnDismissListener() {
+            @Override public void onDismiss(android.content.DialogInterface ignored) {
+                if (activeDialog == dialog) activeDialog = null;
+            }
+        });
     }
 
     private void showUpdateMenu() {
@@ -547,6 +569,7 @@ public class MainActivity extends Activity {
                         }
                     }
                 }).create();
+        trackDialog(dialog);
         dialog.show();
         styleDialog(dialog);
     }
@@ -674,6 +697,7 @@ public class MainActivity extends Activity {
                                         Toast.LENGTH_SHORT).show();
                             }
                         }).setNegativeButton("Đóng", null).create();
+        trackDialog(dialog);
         dialog.show();
         styleDialog(dialog);
     }
@@ -708,12 +732,16 @@ public class MainActivity extends Activity {
     protected void onDestroy() {
         super.onDestroy();
         uiHandler.removeCallbacks(clockTick);
+        if (slotUpdateRunner != null) uiHandler.removeCallbacks(slotUpdateRunner);
         if (probePool != null) probePool.shutdownNow();
-        if (periodicChecker != null) periodicChecker.shutdown();
         if (playlistUpdater != null) playlistUpdater.shutdown();
     }
 
     // ---- data ----
+
+    private java.io.File getCacheFile() {
+        return new java.io.File(getFilesDir(), "channels_cache.m3u");
+    }
 
     private void loadChannels() {
         // Ưu tiên 1: cache từ PlaylistUpdater
