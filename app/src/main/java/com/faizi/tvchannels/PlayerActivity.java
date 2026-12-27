@@ -3,6 +3,7 @@ package com.faizi.tvchannels;
 import android.app.Activity;
 import android.content.Intent;
 import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.util.Log;
@@ -258,6 +259,27 @@ public class PlayerActivity extends Activity {
                 FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER);
         root.addView(networkMessage, networkLp);
+        root.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View view) {
+                if (waitingForNetwork) {
+                    finish();
+                } else {
+                    showChannelOsd();
+                    if (status != null && status.getVisibility() == View.GONE) {
+                        status.setVisibility(View.VISIBLE);
+                        status.setText("OK / Back để về danh sách kênh");
+                        handler.postDelayed(new Runnable() {
+                            @Override public void run() {
+                                if (status != null && player != null
+                                        && player.getPlaybackState() == Player.STATE_READY) {
+                                    status.setVisibility(View.GONE);
+                                }
+                            }
+                        }, OSD_HIDE_DELAY_MS);
+                    }
+                }
+            }
+        });
         setContentView(root);
 
         if (!isNetworkConnected()) {
@@ -334,13 +356,15 @@ public class PlayerActivity extends Activity {
     private void createPlayer() {
         trackSelector = new DefaultTrackSelector(this);
         Quality.apply(trackSelector, Quality.get(this));
-        // Allow up to Full HD while retaining the user-selected lower cap when stricter.
+        boolean isCapableDevice = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N;
+        int maxW = isCapableDevice ? 1920 : 1280;
+        int maxH = isCapableDevice ? 1080 : 720;
         DefaultTrackSelector.Parameters params = trackSelector.buildUponParameters().build();
         trackSelector.setParameters(trackSelector.buildUponParameters()
-                .setMaxVideoSize(Math.min(params.maxVideoWidth, 1920),
-                        Math.min(params.maxVideoHeight, 1080))
-                .setExceedVideoConstraintsIfNecessary(false)
-                .setForceHighestSupportedBitrate(true));
+                .setMaxVideoSize(Math.min(params.maxVideoWidth, maxW),
+                        Math.min(params.maxVideoHeight, maxH))
+                .setExceedVideoConstraintsIfNecessary(true)
+                .setForceHighestSupportedBitrate(false));
 
         // Bigger buffer runway = fewer, shorter stalls on weak/variable links.
         DefaultLoadControl loadControl = new DefaultLoadControl.Builder()

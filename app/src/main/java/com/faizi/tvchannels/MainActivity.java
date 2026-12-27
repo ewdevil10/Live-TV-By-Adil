@@ -1,6 +1,8 @@
 package com.faizi.tvchannels;
 
 import android.app.Activity;
+import android.app.UiModeManager;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -61,6 +63,7 @@ public class MainActivity extends Activity {
     private TextView countdownView;
     private HorizontalScrollView categoryScroll;
     private ListView channelList;
+    private boolean isTv;
 
     private final Runnable clockTick = new Runnable() {
         @Override public void run() {
@@ -75,6 +78,10 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        UiModeManager uiModeManager = (UiModeManager) getSystemService(UI_MODE_SERVICE);
+        boolean isTv = uiModeManager != null
+                && uiModeManager.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION;
+        this.isTv = isTv;
         TlsSetup.install(this);
         status = new ChannelStatus(this);
         uiHandler = new Handler();
@@ -208,12 +215,14 @@ public class MainActivity extends Activity {
         tabsRow = new LinearLayout(this);
         tabsRow.setOrientation(LinearLayout.HORIZONTAL);
         tabsRow.setPadding(dip(14), dip(8), dip(14), dip(8));
-        tabsRow.setFocusable(false);
-        tabsRow.setFocusableInTouchMode(false);
-        tabsRow.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        hs.setFocusable(false);
-        hs.setFocusableInTouchMode(false);
-        hs.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        if (isTv) {
+            tabsRow.setFocusable(false);
+            tabsRow.setFocusableInTouchMode(false);
+            tabsRow.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            hs.setFocusable(false);
+            hs.setFocusableInTouchMode(false);
+            hs.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+        }
         hs.addView(tabsRow);
         rootV.addView(hs, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -226,7 +235,7 @@ public class MainActivity extends Activity {
         list.setOnKeyListener(new View.OnKeyListener() {
             @Override public boolean onKey(View view, int keyCode, KeyEvent event) {
                 if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
-                if (keyCode == KeyEvent.KEYCODE_DPAD_UP
+                if (isTv && keyCode == KeyEvent.KEYCODE_DPAD_UP
                         && list.getSelectedItemPosition() <= 0) return true;
                 if (keyCode != KeyEvent.KEYCODE_DPAD_LEFT && keyCode != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
                 moveCategory(keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
@@ -776,6 +785,16 @@ public class MainActivity extends Activity {
             tab.setPadding(dip(15), dip(7), dip(15), dip(7));
             tab.setFocusable(false);
             tab.setFocusableInTouchMode(false);
+            tab.setClickable(true);
+            tab.setOnClickListener(new View.OnClickListener() {
+                @Override public void onClick(View view) {
+                    selectCategory(cat);
+                    if (channelList != null) {
+                        channelList.setSelection(0);
+                        if (isTv) channelList.requestFocus();
+                    }
+                }
+            });
             tab.setBackgroundDrawable(tabBackground());
             tab.setSelected(cat.equals(current));
             tab.setTextColor(cat.equals(current) ? 0xFFF8FAFC : 0xFFCBD5E1);
