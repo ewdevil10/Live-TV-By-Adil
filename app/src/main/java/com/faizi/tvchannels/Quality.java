@@ -18,7 +18,7 @@ public final class Quality {
     }
 
     public static int get(Context c) {
-        return prefs(c).getInt("quality", 0);   // default Low for slow links
+        return prefs(c).getInt("quality", 1);   // default Auto (ABR)
     }
 
     public static void set(Context c, int q) {
@@ -42,8 +42,7 @@ public final class Quality {
             case 0: // Low — smoothest on weak links: lowest variant, cap at 360p
                 b.setForceLowestBitrate(true).setMaxVideoSize(640, 360);
                 break;
-            case 1: // Auto — adaptive, capped at 480p so it never overreaches
-                b.setMaxVideoSize(854, 480);
+            case 1: // Auto — ABR; ceiling set by createPlayer (720p API19 / 1080p API24+)
                 break;
             case 2: // High — unlimited
                 b.setForceHighestSupportedBitrate(true);
