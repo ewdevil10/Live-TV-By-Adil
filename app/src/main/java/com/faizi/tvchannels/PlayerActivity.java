@@ -159,8 +159,7 @@ public class PlayerActivity extends Activity {
         status.setTextColor(Color.WHITE);
         status.setTextSize(18);
         status.setGravity(Gravity.CENTER);
-        status.setText("Đang tải... " + (name != null ? name : "") + "\n"
-                + "(Nhấn ▲ Lên để đổi chất lượng: " + Quality.NAMES[Quality.get(this)] + ")");
+        status.setText("Đang tải... " + (name != null ? name : ""));
         root.addView(status, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.CENTER));
@@ -761,9 +760,12 @@ public class PlayerActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_MENU
                 || keyCode == KeyEvent.KEYCODE_INFO) {
-            int q = Quality.cycle(this);
-            if (trackSelector != null) Quality.apply(trackSelector, q);
-            Toast.makeText(this, "Quality: " + Quality.NAMES[q], Toast.LENGTH_SHORT).show();
+            // OSD info bar toggle — playback stays in automatic ABR quality.
+            if (channelOsd != null && channelOsd.getVisibility() == View.VISIBLE) {
+                channelOsd.setVisibility(View.GONE);
+            } else {
+                showChannelOsd();
+            }
             return true;
         }
         return super.onKeyDown(keyCode, event);

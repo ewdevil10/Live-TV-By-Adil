@@ -341,7 +341,7 @@ public class MainActivity extends Activity {
         return solar + " (" + lunarText + " ÂL)";
     }
 
-    private String formatCountdown(Calendar today) {
+    private CharSequence formatCountdown(Calendar today) {
         Calendar date = (Calendar) today.clone();
         date.set(Calendar.HOUR_OF_DAY, 0);
         date.set(Calendar.MINUTE, 0);
@@ -353,24 +353,81 @@ public class MainActivity extends Activity {
         int[] lunar = LunarDate.convertSolar2Lunar(day, month, year, 7);
 
         List<String> todayEvents = buildUpcomingEvents(date, lunar, 0);
+        List<String> items;
+        boolean isToday = false;
         if (!todayEvents.isEmpty()) {
-            StringBuilder todayText = new StringBuilder("Hôm nay: ");
-            int eventCount = Math.min(3, todayEvents.size());
-            for (int i = 0; i < eventCount; i++) {
-                if (todayText.length() > 7) todayText.append("  •  ");
-                todayText.append(todayEvents.get(i));
-            }
-            return todayText.toString();
+            items = todayEvents.subList(0, Math.min(3, todayEvents.size()));
+            isToday = true;
+        } else {
+            items = buildUpcomingEvents(date, lunar, 3);
         }
+        if (items.isEmpty()) return "";
+        return buildCountdownSpan(items, isToday);
+    }
 
-        List<String> upcoming = buildUpcomingEvents(date, lunar, 3);
-        if (upcoming.isEmpty()) return "";
-        StringBuilder text = new StringBuilder();
-        for (String item : upcoming) {
-            if (text.length() > 0) text.append("  •  ");
-            text.append(item);
+    /** Renders countdown items as a styled SpannableStringBuilder. */
+    private android.text.SpannableStringBuilder buildCountdownSpan(
+            List<String> items, boolean isToday) {
+        // Colours
+        final int COL_LABEL  = 0xFFCFCDE0;  // soft off-white
+        final int COL_NORMAL = 0xFFFFD166;  // warm gold
+        final int COL_URGENT = 0xFFFF6B6B;  // red-pink for <= 3 days
+        final int COL_BULLET = 0xFF6C6791;  // muted purple-gray
+        final int COL_TODAY  = 0xFFEC4899;  // rose for "Hôm nay:" prefix
+
+        android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder();
+        if (isToday) {
+            int start = sb.length();
+            sb.append("Hôm nay: ");
+            sb.setSpan(new android.text.style.ForegroundColorSpan(COL_TODAY),
+                    start, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                    start, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
-        return text.toString();
+        for (int i = 0; i < items.size(); i++) {
+            if (i > 0) {
+                int bStart = sb.length();
+                sb.append("  •  ");
+                sb.setSpan(new android.text.style.ForegroundColorSpan(COL_BULLET),
+                        bStart, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+            String item = items.get(i);
+            // Try to split "Label: N ngày"
+            int colonIdx = item.lastIndexOf(": ");
+            int ngayIdx = item.endsWith(" ngày") ? item.lastIndexOf(" ngày") : -1;
+            if (colonIdx > 0 && ngayIdx > colonIdx) {
+                String label = item.substring(0, colonIdx + 2);  // "Label: "
+                String numStr = item.substring(colonIdx + 2, ngayIdx); // "N"
+                String suffix = item.substring(ngayIdx); // " ngày"
+                int num = -1;
+                try { num = Integer.parseInt(numStr.trim()); } catch (NumberFormatException ignored) {}
+                int numColor = (num >= 0 && num <= 3) ? COL_URGENT : COL_NORMAL;
+
+                int s1 = sb.length();
+                sb.append(label);
+                sb.setSpan(new android.text.style.ForegroundColorSpan(COL_LABEL),
+                        s1, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+
+                int s2 = sb.length();
+                sb.append(numStr);
+                sb.setSpan(new android.text.style.ForegroundColorSpan(numColor),
+                        s2, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
+                        s2, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+
+                int s3 = sb.length();
+                sb.append(suffix);
+                sb.setSpan(new android.text.style.ForegroundColorSpan(COL_LABEL),
+                        s3, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            } else {
+                // Today event name only — no day count
+                int s = sb.length();
+                sb.append(item);
+                sb.setSpan(new android.text.style.ForegroundColorSpan(COL_LABEL),
+                        s, sb.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            }
+        }
+        return sb;
     }
 
     /** Build the next events in date order, keeping at most one ordinary lunar marker. */
@@ -491,6 +548,11 @@ public class MainActivity extends Activity {
     public boolean onKeyDown(int keyCode, KeyEvent event) {
         if (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE) {
             return consumeLauncherExitKey();
+        }
+        // Global category zapping — works even if the channel list is empty/unfocused.
+        if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            moveCategory(keyCode == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+            return true;
         }
         // Menu: cập nhật kênh hoặc chuyển chế độ
         if (keyCode == KeyEvent.KEYCODE_MENU) {
@@ -794,11 +856,20 @@ public class MainActivity extends Activity {
     }
 
     private void buildCategories() {
+        // Only include categories that have at least one channel.
         LinkedHashSet<String> set = new LinkedHashSet<>();
-        for (Channel c : all) set.add(c.category);
+        for (Channel c : all) {
+            if (countInCategory(c.category) > 0) set.add(c.category);
+        }
         categories.clear();
         categories.addAll(set);
         current = categories.isEmpty() ? "" : categories.get(0);
+    }
+
+    private int countInCategory(String cat) {
+        int n = 0;
+        for (Channel c : all) if (cat.equals(c.category)) n++;
+        return n;
     }
 
     // ---- UI ----
